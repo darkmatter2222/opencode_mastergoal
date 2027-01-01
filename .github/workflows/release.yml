@@ -28,7 +28,8 @@ jobs:
           gh api "repos/$GH_REPO/actions/runs?head_sha=$RELEASE_COMMIT&status=success" --jq '.workflow_runs[] | select(.name == "Master Goal verification" and .event == "push") | .id' > "$RUNNER_TEMP/verified-runs"
           test -s "$RUNNER_TEMP/verified-runs"
           git fetch origin "$RELEASE_COMMIT"
-          git checkout --detach "$RELEASE_COMMIT"
+          # Tag the workflow head only if all tested source and package inputs match.
+          git diff --exit-code "$RELEASE_COMMIT" "$GITHUB_SHA" -- . ':(exclude).github/workflows/release.yml' ':(exclude)releases/v0.5.0.md'
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -45,4 +46,4 @@ jobs:
             echo 'v0.5.0 is already published; leaving it unchanged.'
             exit 0
           fi
-          gh release create v0.5.0 darkmatter2222-opencode-mastergoal-0.5.0.tgz SHA256SUMS --target "$RELEASE_COMMIT" --title 'v0.5.0 — Hot reload for forever prompts' --notes-file "$RUNNER_TEMP/release-notes.md" --latest
+          gh release create v0.5.0 darkmatter2222-opencode-mastergoal-0.5.0.tgz SHA256SUMS --target "$GITHUB_SHA" --title 'v0.5.0 — Hot reload for forever prompts' --notes-file "$RUNNER_TEMP/release-notes.md" --latest
