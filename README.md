@@ -147,9 +147,9 @@ For an ongoing objective, write an ordinary Markdown prompt and run:
 /goal forever my-prompt.md
 ```
 
-No `/goal init`, `/goal construct`, compiled contract, or verifier is needed. MasterGoal saves the file contents and sends that exact prompt again after each finished model turn (with a one-second scheduling delay). It waits for the current turn before sending another. Completion claims and completed todos never end the loop. Any embedded contract fences are treated as prompt text, not executed as checks or used as budgets.
+No `/goal init`, `/goal construct`, compiled contract, or verifier is needed. MasterGoal reads the latest file contents and sends them verbatim after each finished model turn (with a one-second scheduling delay). It waits for the current turn before sending another. Completion claims and completed todos never end the loop. Any embedded contract fences are treated as prompt text, not executed as checks or used as budgets.
 
-Use `/goal pause`, `/goal resume`, and `/goal stop` (or `/goal end`) to control the loop. The saved prompt survives compaction and restart; after restarting OpenCode, use `/goal resume`. Edits to the source file do not change an existing loop: stop and start it again to load the new contents. The file must be nonempty, inside the project, and at most 256 KB.
+Use `/goal pause`, `/goal resume`, and `/goal stop` (or `/goal end`) to control the loop. Save edits to the local prompt file to change the next pass. MasterGoal rereads it before each idle continuation, keeping the run ID, usage, and conversation history. It does not interrupt work already underway or pull remote Git changes. If the file is unavailable or invalid, the loop waits and retries automatically without sending the old prompt. Check `/goal status` for the reason. After restarting OpenCode, use `/goal resume`. Only edit trusted files since anyone who can write the file can steer the next pass. Use atomic saves or pause while making multi-step edits. The file must be nonempty, inside the project, and at most 256 KB.
 
 For advanced contract-based health checks, `/goal start` still accepts a constructed `"mode": "forever"` contract. Those checks report health and never completion. A finite verified goal whose checks already pass can complete immediately; inspect what those checks prove before starting.
 

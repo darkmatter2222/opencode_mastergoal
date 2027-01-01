@@ -35,6 +35,7 @@ export interface State {
   todos: { content: string; status: string }[];
   history: { at: number; event: string; detail: string }[];
   verification?: string;
+  waitingForPrompt?: true;
 }
 export const emptyUsage = (): Usage => ({
   input: 0,
@@ -181,6 +182,37 @@ export class Engine {
     const snapshot = await store.exclusive(async () => {
       const s = await store.read();
       if (!s || s.status !== "active" || s.verification) return undefined;
+      // Serialize prompt refresh with pause/stop and usage updates. Prompt
+      // loops have no executable checks and need no verification lease.
+      if (s.goal.promptLoop) {
+        let next: LockedGoal;
+        try {
+          next = await lockGoal(this.root, s.goal.file, true);
+        } catch (error) {
+          const reason = `Waiting for valid prompt (retrying): ${error instanceof Error ? error.message : String(error)}`;
+          if (!s.waitingForPrompt || s.reason !== reason) {
+            s.waitingForPrompt = true;
+            s.reason = reason;
+            record(s, "prompt-unavailable", reason);
+            await store.write(s);
+          }
+          return undefined;
+        }
+        delete s.waitingForPrompt;
+        const changed = next.digest !== s.goal.digest;
+        s.goal = next;
+        s.iterations++;
+        s.reason = changed
+          ? "Forever prompt reloaded"
+          : "Forever mode remains active";
+        record(
+          s,
+          changed ? "prompt-reloaded" : "verification",
+          changed ? next.digest : s.reason,
+        );
+        await store.write(s);
+        return undefined;
+      }
       const l = s.goal.contract.limits,
         hit =
           l &&

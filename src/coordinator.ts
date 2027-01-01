@@ -68,21 +68,24 @@ export class Coordinator {
         if (state) await this.host.report(session, state.reason);
         return;
       }
-      if (await this.host.busy(session)) {
+      if (state.waitingForPrompt || (await this.host.busy(session))) {
         this.schedule(session, state.goal.contract.intervalMs);
         return;
       }
       const latest = await this.engine.store(session).read();
       if (latest?.status !== "active" || latest.id !== state.id) return;
-      const context = await this.engine.context(session);
+      if (latest.waitingForPrompt) {
+        this.schedule(session, latest.goal.contract.intervalMs);
+        return;
+      }
+      const context = latest.goal.promptLoop
+        ? latest.goal.markdown
+        : await this.engine.context(session);
       if (this.disposed || (this.epochs.get(session) ?? 0) !== epoch) return;
       this.awaiting.add(session);
       this.observed.delete(session);
       try {
-        await this.host.prompt(
-          session,
-          latest.goal.promptLoop ? latest.goal.markdown : context,
-        );
+        await this.host.prompt(session, context);
       } catch (e) {
         this.awaiting.delete(session);
         await this.engine.interrupt(

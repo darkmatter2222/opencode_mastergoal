@@ -39,7 +39,7 @@ test("plain Markdown repeats verbatim across turns, recovery, pause and stop", a
   await command(f.engine, "s", "pause");
   await c.tick("s");
   assert.equal(prompts.length, 3);
-  // The saved prompt, not a mutable source file, is the ongoing task.
+  // A missing file during recovery must not replay stale work.
   await rm(path.join(f.root, "my prompt.md"));
   const recovered = new Engine(f.root, f.state);
   await recovered.recover("s");
@@ -47,7 +47,10 @@ test("plain Markdown repeats verbatim across turns, recovery, pause and stop", a
   const next = new Coordinator(recovered, host);
   t.after(() => next.dispose());
   await next.tick("s");
-  assert.equal(prompts[3], prompt);
+  assert.equal(prompts.length, 3);
+  await f.write("my prompt.md", "Revised after restart");
+  await next.tick("s");
+  assert.equal(prompts[3], "Revised after restart");
   assert.equal((await recovered.store("s").read()).status, "active");
   assert.doesNotMatch(await recovered.context("s"), /Only the host verifier/);
   next.cancel("s");
@@ -96,4 +99,45 @@ test("forever rejects missing files and project escapes; normal start still need
     /mastergoal JSON block/,
   );
   assert.equal(await f.engine.store("s").read(), undefined);
+});
+
+test("reloads same-size edits once at idle, preserving progress and guarding invalid saves", async (t) => {
+  const f = await fixture(t);
+  await f.write("goal.md", "first");
+  const original = await f.engine.start("s", "goal.md", true);
+  const sent = [];
+  const c = new Coordinator(f.engine, {
+    busy: async () => false,
+    prompt: async (_, text) => sent.push(text),
+    report: async () => {},
+  });
+  t.after(() => c.dispose());
+  await c.tick("s");
+  await f.engine.account("s", "one", { output: 45 }, original.createdAt);
+  await f.write("goal.md", "other");
+  await c.tick("s");
+  assert.deepEqual(sent, ["first"]);
+  c.started("s");
+  c.settled("s");
+  await Promise.all([c.tick("s"), c.tick("s")]);
+  assert.deepEqual(sent, ["first", "other"]);
+  const state = await f.engine.store("s").read();
+  assert.equal(state.id, original.id);
+  assert.equal(state.iterations, 2);
+  assert.equal(state.usage.output, 45);
+  assert.equal(state.turns, 1);
+  assert.notEqual(state.goal.digest, original.goal.digest);
+  assert.match(await f.engine.context("s"), /other$/);
+  c.started("s");
+  c.settled("s");
+  for (const text of ["  ", "x".repeat(256001)]) {
+    await f.write("goal.md", text);
+    await c.tick("s");
+    assert.equal((await f.engine.store("s").read()).waitingForPrompt, true);
+    assert.equal(sent.length, 2);
+  }
+  await f.write("goal.md", "fixed");
+  await c.tick("s");
+  assert.deepEqual(sent, ["first", "other", "fixed"]);
+  assert.equal((await f.engine.store("s").read()).iterations, 3);
 });

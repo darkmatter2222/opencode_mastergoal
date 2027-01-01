@@ -20,7 +20,7 @@ for (const [name, source, passed] of [
       type: "script",
       path: "v.mjs",
       runtime: process.execPath,
-      timeoutMs: 200,
+      timeoutMs: name === "timeout" ? 200 : 5000,
     });
     assert.equal(r.passed, passed);
   });

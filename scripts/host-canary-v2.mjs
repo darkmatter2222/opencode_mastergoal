@@ -34,10 +34,29 @@ const imageURI = `data:image/png;base64,${png}`;
 const newestURI =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGOcJinHgA0wYRUdtBIApg4A3ZmXOwIAAAAASUVORK5CYII=";
 const newestImages = [];
+const loopRequests = [];
 const server = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
   const data = JSON.parse(body);
+  // The host may also send a synthetic command status request before pass one.
+  const last = JSON.stringify(
+    data.messages.filter((m) => m.role === "user").at(-1) ?? {},
+  );
+  if (
+    body.includes("forever prompt loop") &&
+    /pass-(one|two)-marker/.test(last)
+  ) {
+    const system = JSON.stringify(
+      data.messages.filter((m) => m.role === "system"),
+    );
+    loopRequests.push({
+      system: system.includes("pass-two-marker"),
+      user: last.includes("pass-two-marker"),
+    });
+    if (loopRequests.length === 1)
+      await writeFile(root + "/live.md", "pass-two-marker");
+  }
   if (body.includes("image-history-canary")) {
     const images = data.messages
       .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
@@ -268,6 +287,23 @@ try {
     { input: { sessionID: session.id } },
   );
   assert.match(JSON.stringify(rpc), /COMPLETED/);
+  await writeFile(root + "/live.md", "pass-one-marker");
+  const loopCreated = await api("POST", "/api/session", {
+    title: "Reload canary",
+    location: { directory: root },
+    model: { providerID: "canary", id: "fake" },
+  });
+  const loop = loopCreated.data ?? loopCreated;
+  const route = `/api/session/${loop.id}/command`;
+  await api("POST", route, { name: "goal", text: "forever live.md" });
+  const until = Date.now() + 30000;
+  while (loopRequests.length < 2 && Date.now() < until)
+    await new Promise((r) => setTimeout(r, 100));
+  await api("POST", route, { name: "goal", text: "stop" });
+  assert.deepEqual(loopRequests.slice(0, 2), [
+    { system: false, user: false },
+    { system: true, user: true },
+  ]);
   console.log(
     JSON.stringify(
       {

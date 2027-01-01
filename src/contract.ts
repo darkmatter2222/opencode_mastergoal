@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 export type Check = { id: string } & (
@@ -156,8 +156,14 @@ export async function lockGoal(
   file = "goal.md",
   forever = false,
 ): Promise<LockedGoal> {
-  const resolved = await within(root, file),
-    markdown = await readFile(resolved, "utf8");
+  const resolved = await within(root, file);
+  if (forever) {
+    const info = await stat(resolved);
+    if (!info.isFile())
+      throw new Error("Forever prompt must be a regular file");
+    if (info.size > 256_000) throw new Error("Forever prompt exceeds 256 KB");
+  }
+  const markdown = await readFile(resolved, "utf8");
   if (forever) {
     if (!markdown.trim()) throw new Error("Forever prompt must not be empty");
     if (Buffer.byteLength(markdown) > 256_000)
@@ -192,7 +198,7 @@ export async function lockGoal(
   return { file: resolved, markdown, digest: digest(markdown), contract, pins };
 }
 export async function assertIntegrity(root: string, goal: LockedGoal) {
-  // A prompt loop replays its persisted snapshot, even if the source is edited.
+  // The engine refreshes plain prompts separately before dispatch.
   if (goal.promptLoop) return;
   if (digest(await readFile(await within(root, goal.file))) !== goal.digest)
     throw new Error(
